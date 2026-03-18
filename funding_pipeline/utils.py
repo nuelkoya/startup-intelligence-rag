@@ -2,6 +2,8 @@ import pandas as pd
 import os
 from datetime import datetime
 
+
+
 def save_csv_with_timestamp(df, prefix="funding_dataset"):
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{prefix}_{timestamp}.csv"
@@ -9,7 +11,7 @@ def save_csv_with_timestamp(df, prefix="funding_dataset"):
     return filename
 
 
-def update_master_csv(new_df, master_file="funding_dataset_master.csv"):
+def update_tc_csv(new_df, master_file="tc_dataset.csv"):
     if os.path.exists(master_file):
         master_df = pd.read_csv(master_file)
         combined_df = pd.concat([master_df, new_df], ignore_index=True)
