@@ -1,49 +1,163 @@
-import pandas as pd
-import time
-from process.extractor import extract_batch
-from fetch.techcrunch_scrapper import scrape_techcrunch_articles, get_article_text
-from utils import save_csv_with_timestamp, update_tc_csv
-from fetch.yc_fetcher import build_base_dataset
-from process.companies_builder import build_companies
+import requests
+import csv
+import json
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_huggingface import HuggingFaceEmbeddings
+import faiss
+from langchain_community.docstore.in_memory import InMemoryDocstore
+from langchain_community.vectorstores import FAISS
+from langchain_core.documents import Document
+
+
+def create_documents():
+    documents = []
+    with open("./doc/yc_dataset.csv", mode='r', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            num_employees = 0
+            if row["num_employees"] == "" or row["num_employees"] == " ":
+                num_employees = 0
+            else:
+                num_employees = int(float(row["num_employees"]))
+
+            doc = Document(
+                    page_content=f"""
+                        company_name: {row['company_name'].strip()}
+                        description: {row['description'].strip() if row["description"] 
+                                      else 'No description found'}
+                        """,
+                    metadata={
+                        "status": row["status"].strip() if row["status"] else "",
+                        "location": row["location"].strip() if row["location"] else "",
+                        "industry": row["industry"].strip() if row["industry"] else "",
+                        "sector": row["sector"].strip() if row["sector"] else "",
+                        "num_employees": num_employees
+                    }
+                )
+            
+            documents.append(doc)
+    
+    return documents
+
+def embedding_and_vectors():
+    embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-mpnet-base-v2")
+    embedding_dim = len(embeddings.embed_query("hello world"))
+    index = faiss.IndexFlatL2(embedding_dim)
+    vector_store = FAISS(
+        embedding_function=embeddings,
+        index=index,
+        docstore=InMemoryDocstore(),
+        index_to_docstore_id={},
+    )
+
+    return vector_store
+
+def llm_call(query):
+    with open("prompt.md", "r") as f:
+        prompt = f.read()
+    prompt = prompt.replace("{query}", query)
+   
+
+    response = requests.post(
+        "https://apifreellm.com/api/v1/chat",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer apf_rzymn34brduxths7b1x1yd3v"
+        },
+        json={
+            "message": prompt
+        }
+    )
+
+    if response.status_code != 200:
+        raise Exception(f"LLM call failed: {response.text}")
+
+    return response
+
+
+def jsonify_llm(response):
+    llm_metadata_extraction = response.json()['response']
+    if llm_metadata_extraction.startswith("```json"):
+        llm_metadata_extraction = llm_metadata_extraction.replace("```json","")
+    if llm_metadata_extraction.endswith("```"):
+       llm_metadata_extraction = llm_metadata_extraction.replace("```","")
+    try:
+        llm_metadata_extraction = json.loads(llm_metadata_extraction)
+        return llm_metadata_extraction
+    except json.JSONDecodeError:
+        print("Failed to parse JSON from LLM output")
+        return {}
+
+
+def search(vector_store, query, k:None):
+    result = vector_store.similarity_search(
+        query=query,
+        k=k,
+    )
+
+    return result
 
 
 
-BATCH_SIZE = 5
-WAIT_SECONDS = 25
+def filter_result(similar_results, metadata_filters):
+    filtered_results = []
+    for data in similar_results:
+        keep = True
+    
+        for key,value in metadata_filters.items():
+            meta_value = data.metadata.get(key)
+            if isinstance(value, str):
+                meta_value = meta_value.replace('\xa0', ' ').strip()
+                if meta_value is None or value.lower() not in meta_value.lower():
+                    keep = False
+                    break
+            else:
+                if meta_value is None or meta_value != value:
+                    keep = False
+                    break
 
-#Build YC base dataset
+        if keep:
+            filtered_results.append(data)
+    
+    return filtered_results
+
+
 def run_pipeline():
-    yc_dataset = build_base_dataset()
-    yc_dataset.to_csv("yc_dataset.csv", index=False)
 
-    articles = scrape_techcrunch_articles(pages=10)
-    print(f"Found {len(articles)} articles")
+    documents = create_documents()
 
-    all_events = []
-    for i in range(0, len(articles), BATCH_SIZE):
-        batch_links = articles[i:i+BATCH_SIZE]
-        batch_text = [get_article_text(url) for url in batch_links]
-        events = extract_batch(batch_links, batch_text)
-        all_events.extend(events)
-        print(f"Sleeping for {WAIT_SECONDS} seconds to respect API rate limit...")
-        time.sleep(WAIT_SECONDS)
-        #break
+    text_splitter = RecursiveCharacterTextSplitter(
+    chunk_size=2000, chunk_overlap=400, add_start_index=True
+    )
+    yc_data_splits = text_splitter.split_documents(documents)
+
+    
+    vector_store = embedding_and_vectors()
+    vector_store.add_documents(documents=yc_data_splits)
+    #query = "Fintech companies in london that are active"
+    #query = "female led startups"
+    query = "African startups"
+
+    response = jsonify_llm(llm_call(query))
+    print(response)
+
+    metadata_filters = {}
+    for key, value in response.items():
+        if value:
+            metadata_filters[key] = value
+
+    similar_results = search(vector_store, query, 12)
+
+    filtered_data = filter_result(similar_results, metadata_filters)
+
+    print(filtered_data[0])
+    
+
+    
 
 
-    print(all_events[0])
-    if all_events:
-        df = pd.DataFrame([e.model_dump() for e in all_events])
-        timestamped_file = save_csv_with_timestamp(df)
-        print(f"Saved batch CSV: {timestamped_file}")
-        tc_dataset = update_tc_csv(df)
-        print(f"Master CSV updated: {len(tc_dataset)} total rows")
-        companies_df = build_companies(yc_dataset, tc_dataset)
-        companies_df.to_csv("all_companies.csv", index=False)
-    else:
-        print("No funding events extracted.")
-
-
-
+    
+   
 if __name__ == "__main__":
     run_pipeline()
 
