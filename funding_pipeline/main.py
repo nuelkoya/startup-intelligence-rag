@@ -62,7 +62,7 @@ def llm_call(query):
         "https://apifreellm.com/api/v1/chat",
         headers={
             "Content-Type": "application/json",
-            "Authorization": "Bearer apf_rzymn34brduxths7b1x1yd3v"
+            "Authorization": ""
         },
         json={
             "message": prompt
@@ -150,7 +150,7 @@ def run_pipeline():
 
     filtered_data = filter_result(similar_results, metadata_filters)
 
-    print(filtered_data[0])
+    print(filtered_data)
     
 
     
