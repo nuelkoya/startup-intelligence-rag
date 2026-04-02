@@ -1,4 +1,6 @@
 # YC Dataset Search (RAG + Metadata Filtering)
+<img width="1536" height="1024" alt="ChatGPT Image Apr 1, 2026, 09_18_41 PM" src="https://github.com/user-attachments/assets/6c472647-36b6-4cb5-a9a6-ea704d9be973" />
+
 
 ## Overview
 
